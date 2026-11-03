@@ -8,6 +8,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.vitune.android.preferences.PlayerPreferences
@@ -61,6 +62,8 @@ class PlaybackRegressionTest {
         repeat(samples) { buffer.putShort((if (it % 20 < 10) 500 else -500).toShort()) }
         audio.writeBytes(buffer.array())
         val connected = CountDownLatch(1)
+        // Android 15 rejects audio focus for background apps. Keep the real activity foreground.
+        val scenario = ActivityScenario.launch(MainActivity::class.java)
         lateinit var binder: PlayerService.Binder
         val connection = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -80,6 +83,8 @@ class PlaybackRegressionTest {
             main {
                 binder.stopRadio()
                 binder.player.stop()
+                // The navigation test may have created this service before our preferences changed.
+                binder.player.setAudioAttributes(binder.player.audioAttributes, false)
                 binder.player.addListener(object : Player.Listener {
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                         transitions.add(mediaItem?.mediaId to reason)
@@ -90,6 +95,7 @@ class PlaybackRegressionTest {
                 binder.player.play()
             }
             await("First track did not prepare") { binder.player.playbackState == Player.STATE_READY }
+            await("Playback did not start") { binder.player.isPlaying }
             main { binder.player.seekTo(1750) }
             await("End of first track did not advance") {
                 transitions.any { it.first == next.mediaId && it.second == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO }
@@ -134,6 +140,7 @@ class PlaybackRegressionTest {
                 PlayerPreferences.handleAudioFocus = saved[5]
             }
             if (bound) context.unbindService(connection)
+            scenario.close()
             audio.delete()
         }
     }
