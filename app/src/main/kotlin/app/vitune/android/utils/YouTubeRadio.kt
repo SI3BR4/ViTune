@@ -14,14 +14,8 @@ data class YouTubeRadio(
     private var playlistSetVideoId: String? = null,
     private var parameters: String? = null
 ) {
-    private var nextContinuation: String? = null
-
-    suspend fun process(): List<MediaItem> {
-        var mediaItems: List<MediaItem>? = null
-
-        nextContinuation = withContext(Dispatchers.IO) {
-            val continuation = nextContinuation
-
+    private val queue = RadioQueue<MediaItem>(id = { it.mediaId }) { continuation ->
+        withContext(Dispatchers.IO) {
             if (continuation == null) {
                 Innertube.nextPage(
                     NextBody(
@@ -40,11 +34,13 @@ data class YouTubeRadio(
             } else {
                 Innertube.nextPage(ContinuationBody(continuation = continuation))
             }?.getOrNull()?.let { songsPage ->
-                mediaItems = songsPage.items?.map(Innertube.SongItem::asMediaItem)
-                songsPage.continuation?.takeUnless { nextContinuation == it }
+                RadioQueue.Page(
+                    items = songsPage.items.orEmpty().map(Innertube.SongItem::asMediaItem),
+                    continuation = songsPage.continuation
+                )
             }
         }
-
-        return mediaItems ?: emptyList()
     }
+
+    suspend fun process(): List<MediaItem> = queue.process()
 }
