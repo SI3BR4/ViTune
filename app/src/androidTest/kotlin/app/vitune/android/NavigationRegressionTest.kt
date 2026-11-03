@@ -68,6 +68,7 @@ class NavigationRegressionTest {
             assertFalse("Duplicate Explore title", device.hasObject(By.text("Descubra")))
             capture("explore-compact")
             tab("Configurações")
+            assertTrue("Appearance tab did not become visible", device.wait(Until.hasObject(By.text("Aparência")), 10000))
             assertEquals(1, device.findObjects(By.text("Aparência")).size)
             capture("settings-compact")
             assertFalse("Handle visible in settings", device.hasObject(By.desc("Abrir menu lateral")))
