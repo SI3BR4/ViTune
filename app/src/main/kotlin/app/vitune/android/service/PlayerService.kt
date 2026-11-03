@@ -96,6 +96,7 @@ import app.vitune.android.utils.get
 import app.vitune.android.utils.handleUnknownErrors
 import app.vitune.android.utils.intent
 import app.vitune.android.utils.mediaItems
+import app.vitune.android.utils.playbackRepeatMode
 import app.vitune.android.utils.progress
 import app.vitune.android.utils.readOnlyWhen
 import app.vitune.android.utils.setPlaybackPitch
@@ -225,6 +226,7 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
 
     private var timerJob: TimerJob? by mutableStateOf(null)
     private var radio: YouTubeRadio? = null
+    private var radioRefillJob: Job? = null
 
     private lateinit var bitmapProvider: BitmapProvider
 
@@ -406,11 +408,11 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
     }
 
     private fun updateRepeatMode() {
-        player.repeatMode = when {
-            PlayerPreferences.trackLoopEnabled -> Player.REPEAT_MODE_ONE
-            PlayerPreferences.queueLoopEnabled -> Player.REPEAT_MODE_ALL
-            else -> Player.REPEAT_MODE_OFF
-        }
+        player.repeatMode = playbackRepeatMode(
+            trackLoop = PlayerPreferences.trackLoopEnabled,
+            queueLoop = PlayerPreferences.queueLoopEnabled,
+            itemCount = player.mediaItemCount
+        )
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -518,6 +520,7 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
     }
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        updateRepeatMode()
         if (reason != Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) return
         updateMediaSessionQueue(timeline)
         maybeSavePlayerQueue()
@@ -576,12 +579,20 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
 
     private fun maybeProcessRadio() {
         if (player.mediaItemCount - player.currentMediaItemIndex > 3) return
+        if (radioRefillJob?.isActive == true) return
 
         radio?.let { radio ->
-            coroutineScope.launch(Dispatchers.Main) {
-                player.addMediaItems(radio.process())
+            radioRefillJob = coroutineScope.launch(Dispatchers.Main) {
+                val items = Database.filterBlacklistedSongs(radio.process())
+                // A late response from a stopped/replaced radio must not modify the new queue.
+                if (this@PlayerService.radio === radio) addRadioItems(items)
             }
         }
+    }
+
+    private fun addRadioItems(items: List<MediaItem>) {
+        val existingIds = player.currentTimeline.mediaItems.mapTo(mutableSetOf()) { it.mediaId }
+        player.addMediaItems(items.filter { existingIds.add(it.mediaId) })
     }
 
     private fun maybeSavePlayerQueue() {
@@ -1195,6 +1206,7 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
 
         private fun startRadio(endpoint: NavigationEndpoint.Endpoint.Watch?, justAdd: Boolean) {
             radioJob?.cancel()
+            radioRefillJob?.cancel()
             radio = null
 
             YouTubeRadio(
@@ -1209,7 +1221,8 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
 
                     withContext(Dispatchers.Main) {
                         if (justAdd) {
-                            player.addMediaItems(items.drop(1))
+                            // The seed is not guaranteed to be the first result (or even present).
+                            addRadioItems(items)
                         } else {
                             player.forcePlayFromBeginning(items)
                         }
@@ -1224,6 +1237,7 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
         fun stopRadio() {
             isLoadingRadio = false
             radioJob?.cancel()
+            radioRefillJob?.cancel()
             radio = null
         }
 
