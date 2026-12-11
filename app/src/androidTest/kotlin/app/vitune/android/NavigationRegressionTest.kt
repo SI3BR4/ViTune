@@ -20,6 +20,10 @@ class NavigationRegressionTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         context.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.forLanguageTags("pt-BR")
+        // The app shows Portuguese; read expected texts in Portuguese too, whatever language the test context resolved first.
+        val strings = context.createConfigurationContext(
+            android.content.res.Configuration(context.resources.configuration).apply { setLocales(LocaleList.forLanguageTags("pt-BR")) }
+        )
         val device = UiDevice.getInstance(instrumentation)
         Configurator.getInstance().setWaitForIdleTimeout(300)
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -42,18 +46,18 @@ class NavigationRegressionTest {
             }
             repeat(6) {
                 tab("Configurações")
-                assertFalse("Settings back arrow visible", device.hasObject(By.desc(context.getString(R.string.navigation_back))))
+                assertFalse("Settings back arrow visible", device.hasObject(By.desc(strings.getString(R.string.navigation_back))))
                 val appearance = requireNotNull(device.wait(Until.findObject(By.text("Aparência")), 10000))
                 assertNotNull(appearance)
                 assertEquals("Repeated Appearance heading", 1, device.findObjects(By.text("Aparência")).size)
                 appearance.click()
                 device.waitForIdle(300)
                 assertEquals(1, device.findObjects(By.text("Aparência")).size)
-                assertTrue("Appearance settings blank", device.wait(Until.hasObject(By.text(context.getString(R.string.color_source))), 5000))
+                assertTrue("Appearance settings blank", device.wait(Until.hasObject(By.text(strings.getString(R.string.color_source))), 5000))
                 requireNotNull(device.findObject(By.text("Player"))).click()
-                assertTrue("Player settings blank", device.wait(Until.hasObject(By.text(context.getString(R.string.persistent_queue))), 5000))
+                assertTrue("Player settings blank", device.wait(Until.hasObject(By.text(strings.getString(R.string.persistent_queue))), 5000))
                 requireNotNull(device.findObject(By.text("Aparência"))).click()
-                assertTrue("Appearance settings failed to return", device.wait(Until.hasObject(By.text(context.getString(R.string.color_source))), 5000))
+                assertTrue("Appearance settings failed to return", device.wait(Until.hasObject(By.text(strings.getString(R.string.color_source))), 5000))
                 tab("Configurações") // reselecting the current tab must be safe
                 tab("Offline")
                 tab("Rádio")
@@ -65,41 +69,40 @@ class NavigationRegressionTest {
             requireNotNull(device.findObject(By.text("Minhas rádios"))).click()
             // Either the empty message or at least one saved station (hearts are filled), within 5 s.
             assertTrue("Saved stations view blank", (1..10).any {
-                device.wait(Until.hasObject(By.text(context.getString(R.string.radio_empty_saved))), 250) ||
-                    device.wait(Until.hasObject(By.desc(context.getString(R.string.radio_saved))), 250)
+                device.wait(Until.hasObject(By.text(strings.getString(R.string.radio_empty_saved))), 250) ||
+                    device.wait(Until.hasObject(By.desc(strings.getString(R.string.radio_saved))), 250)
             })
             requireNotNull(device.findObject(By.text("Descobrir"))).click()
             assertTrue("Radio categories missing", device.wait(Until.hasObject(By.text("Sertanejo")), 5000))
             // Stations come from the internet; wait for them or for the offline message, whichever shows.
-            device.wait(Until.hasObject(By.desc(context.getString(R.string.radio_save))), 20000)
+            device.wait(Until.hasObject(By.desc(strings.getString(R.string.radio_save))), 20000)
             capture("radio-discover")
             tab("Configurações")
             assertTrue("Appearance tab did not become visible", device.wait(Until.hasObject(By.text("Aparência")), 10000))
             assertEquals(1, device.findObjects(By.text("Aparência")).size)
             capture("settings-compact")
-            assertFalse("Handle visible in settings", device.hasObject(By.desc("Abrir menu lateral")))
+            assertTrue("Menu button missing in settings", device.hasObject(By.desc("Abrir menu lateral")))
             fun openDrawerFromHome() {
                 tab("Início")
-                val handle = requireNotNull(device.wait(Until.findObject(By.desc("Abrir menu lateral")), 5000))
-                val bounds = handle.visibleBounds
-                device.click(bounds.centerX(), bounds.centerY())
-                assertFalse("Handle opened on tap", device.wait(Until.hasObject(By.text("Sua biblioteca")), 800))
-                device.swipe(bounds.centerX(), bounds.centerY(), device.displayWidth - 12, bounds.centerY(), 35)
-                assertTrue("Drawer did not open on drag", device.wait(Until.hasObject(By.text("Sua biblioteca")), 5000))
+                requireNotNull(device.wait(Until.findObject(By.desc("Abrir menu lateral")), 5000)).click()
+                assertTrue("Drawer did not open from menu button", device.wait(Until.hasObject(By.text("Sua biblioteca")), 5000))
                 device.waitForIdle(500)
             }
             openDrawerFromHome()
-            assertFalse("Drawer close button visible", device.hasObject(By.desc(context.getString(R.string.navigation_close_menu))))
+            assertFalse("Drawer subtitle still visible", device.hasObject(By.text("Tudo o que você guardou")))
+            assertFalse("Settings shortcut still in drawer", device.findObjects(By.desc("Configurações"))
+                .any { it.visibleBounds.centerY() < device.displayHeight - 300 })
+            assertTrue("Downloads missing in drawer", device.hasObject(By.text("Downloads")))
+            assertFalse("Drawer close button visible", device.hasObject(By.desc(strings.getString(R.string.navigation_close_menu))))
             assertFalse("Removed songs entry still visible", device.hasObject(By.text("Músicas")))
             assertTrue("Offline still visible in drawer", device.findObjects(By.text("Offline"))
                 .none { it.visibleBounds.centerY() < device.displayHeight * 3 / 4 })
-            val openHandle = requireNotNull(device.wait(Until.findObject(By.desc("Abrir menu lateral")), 5000))
-            val openBounds = openHandle.visibleBounds
-            device.swipe(openBounds.centerX(), openBounds.centerY(), 30, openBounds.centerY(), 35)
+            val library = requireNotNull(device.findObject(By.text("Sua biblioteca"))).visibleBounds
+            device.swipe(library.right, device.displayHeight / 3, 30, device.displayHeight / 3, 35)
             assertTrue("Drawer did not close on drag", device.wait(Until.gone(By.text("Sua biblioteca")), 5000))
-            // Open from the edge away from the handle, and close from the middle of the sheet.
-            val edgeHandle = requireNotNull(device.wait(Until.findObject(By.desc("Abrir menu lateral")), 5000))
-            val edgeX = (edgeHandle.visibleBounds.centerX() - 12).coerceAtLeast(2)
+            // Open by dragging from the left edge (just inside Android's Back area), and close from the middle of the sheet.
+            val edgeDensity = context.resources.displayMetrics.density
+            val edgeX = (40 * edgeDensity).toInt()
             val edgeY = device.displayHeight / 3
             device.swipe(edgeX, edgeY, device.displayWidth - 12, edgeY, 35)
             assertTrue("Drawer did not open from edge", device.wait(Until.hasObject(By.text("Sua biblioteca")), 5000))
@@ -109,16 +112,14 @@ class NavigationRegressionTest {
             openDrawerFromHome()
             capture("drawer")
             requireNotNull(device.findObject(By.text("Playlists"))).click()
-            assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.new_playlist))), 5000))
-            assertTrue("Handle visible in playlists", device.wait(Until.gone(By.desc("Abrir menu lateral")), 5000))
+            assertTrue(device.wait(Until.hasObject(By.text(strings.getString(R.string.new_playlist))), 5000))
             assertFalse("Favorites displayed among playlists", device.hasObject(By.text("Favoritos")))
             assertTrue("Offline displayed among playlists", device.findObjects(By.text("Offline"))
                 .none { it.visibleBounds.centerY() < device.displayHeight * 3 / 4 })
             assertFalse("History displayed among playlists", device.hasObject(By.text("Histórico")))
             assertFalse("Top playlist displayed", device.hasObject(By.textContains("Meu top")))
             tab("Offline")
-            assertTrue("Offline screen did not open", device.wait(Until.hasObject(By.text(context.getString(R.string.enqueue))), 5000))
-            assertTrue("Handle visible in offline", device.wait(Until.gone(By.desc("Abrir menu lateral")), 5000))
+            assertTrue("Offline screen did not open", device.wait(Until.hasObject(By.text(strings.getString(R.string.enqueue))), 5000))
             openDrawerFromHome()
             capture("library-with-offline")
             device.pressBack()

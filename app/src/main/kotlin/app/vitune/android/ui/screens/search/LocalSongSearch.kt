@@ -7,20 +7,19 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.unit.dp
+import kotlinx.collections.immutable.persistentListOf
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextAlign
 import app.vitune.android.Database
 import app.vitune.android.LocalPlayerAwareWindowInsets
 import app.vitune.android.LocalPlayerServiceBinder
@@ -28,14 +27,10 @@ import app.vitune.android.R
 import app.vitune.android.models.Song
 import app.vitune.android.ui.components.LocalMenuState
 import app.vitune.android.ui.components.themed.FloatingActionsContainerWithScrollToTop
-import app.vitune.android.ui.components.themed.Header
 import app.vitune.android.ui.components.themed.InHistoryMediaItemMenu
-import app.vitune.android.ui.components.themed.SecondaryTextButton
 import app.vitune.android.ui.items.SongItem
-import app.vitune.android.utils.align
 import app.vitune.android.utils.asMediaItem
 import app.vitune.android.utils.forcePlay
-import app.vitune.android.utils.medium
 import app.vitune.android.utils.playingSong
 import app.vitune.compose.persist.persistList
 import app.vitune.core.ui.Dimensions
@@ -46,8 +41,6 @@ import kotlinx.collections.immutable.toImmutableList
 @Composable
 fun LocalSongSearch(
     textFieldValue: TextFieldValue,
-    onTextFieldValueChange: (TextFieldValue) -> Unit,
-    decorationBox: @Composable (@Composable () -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val (colorPalette, typography) = LocalAppearance.current
@@ -57,6 +50,7 @@ fun LocalSongSearch(
     var items by persistList<Song>("search/local/songs")
 
     LaunchedEffect(textFieldValue.text) {
+        if (textFieldValue.text.length <= 1) items = persistentListOf()
         if (textFieldValue.text.length > 1)
             Database
                 .search("%${textFieldValue.text}%")
@@ -71,32 +65,21 @@ fun LocalSongSearch(
         LazyColumn(
             state = lazyListState,
             contentPadding = LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Vertical + WindowInsetsSides.End).asPaddingValues(),
+                .only(WindowInsetsSides.Bottom).asPaddingValues(),
             modifier = Modifier.fillMaxSize()
         ) {
-            item(
-                key = "header",
-                contentType = 0
-            ) {
-                Header(
-                    titleContent = {
-                        BasicTextField(
-                            value = textFieldValue,
-                            onValueChange = onTextFieldValueChange,
-                            textStyle = typography.xxl.medium.align(TextAlign.End),
-                            singleLine = true,
-                            maxLines = 1,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            cursorBrush = SolidColor(colorPalette.text),
-                            decorationBox = decorationBox
-                        )
-                    },
-                    actionsContent = {
-                        if (textFieldValue.text.isNotEmpty()) SecondaryTextButton(
-                            text = stringResource(R.string.clear),
-                            onClick = { onTextFieldValueChange(TextFieldValue()) }
-                        )
-                    }
+            if (textFieldValue.text.length > 1 && items.isEmpty()) item(key = "empty") {
+                BasicText(
+                    text = stringResource(R.string.search_library_empty),
+                    style = typography.xs.copy(color = colorPalette.textSecondary),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
+                )
+            }
+            if (textFieldValue.text.length <= 1) item(key = "hint") {
+                BasicText(
+                    text = stringResource(R.string.search_library_hint),
+                    style = typography.xs.copy(color = colorPalette.textSecondary),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp)
                 )
             }
 

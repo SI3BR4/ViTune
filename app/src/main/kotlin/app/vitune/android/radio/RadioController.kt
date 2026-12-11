@@ -60,6 +60,8 @@ object RadioController {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // The service swaps in the announced song's name on the same station: not a new station.
+            if (mediaItem != null && mediaItem.mediaId == current?.id && reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) return
             current = mediaItem?.mediaId?.let { id -> queue.firstOrNull { it.id == id } }
             nowPlaying = null
             hasError = false

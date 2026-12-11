@@ -23,9 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.pluralStringResource
 import app.vitune.android.Database
-import app.vitune.android.models.PlaylistPreview
+import app.vitune.android.LocalPlayerServiceBinder
+import app.vitune.android.models.Song
+import app.vitune.android.radio.RadioController
+import app.vitune.android.radio.RadioLibrary
+import app.vitune.android.utils.asMediaItem
+import app.vitune.android.utils.forcePlay
+import app.vitune.android.utils.thumbnail
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.platform.LocalContext
 import app.vitune.android.utils.semiBold
 import coil3.compose.AsyncImage
 import dev.chrisbanes.haze.HazeInput
@@ -86,6 +93,7 @@ internal class HomeNavigationState(
     var homeRootVisible by mutableStateOf(false)
     var drawerFraction by mutableFloatStateOf(0f)
     var openPlaylist: ((Long) -> Unit)? = null
+    var openDrawer: (() -> Unit)? = null
     /** Everything under the bars, blurred by the bottom bar and the drawer. */
     val haze = HazeState()
     /** The current tab's content, blurred by the top toolbar. */
@@ -121,6 +129,7 @@ internal fun HomeNavigationHost(
             }
         }
     }
+    SideEffect { state.openDrawer = { settleDrawer(true) } }
     BackHandler(enabled = state.destination != HomeDestination.Home && state.drawerFraction == 0f) {
         state.select(HomeDestination.Home)
     }
@@ -171,7 +180,7 @@ internal fun HomeNavigationHost(
                     }
                 }
         }
-        // Keep Android's Back region free while allowing drags along the rest of the left edge.
+        // Swipe from the left edge (beside Android's Back region) to open; the toolbar's menu button also opens it.
         if (chromeVisible && !menuVisible && state.destination == HomeDestination.Home && state.homeRootVisible) {
             val gestureLeft = with(density) { WindowInsets.systemGestures.getLeft(density, LocalLayoutDirection.current).toDp() }
             Box(Modifier.align(Alignment.CenterStart).padding(start = gestureLeft)
@@ -195,24 +204,6 @@ internal fun HomeNavigationHost(
                 LibraryDrawerContent(state, onClose = { settleDrawer(false) })
             }
         }
-        // Only Home exposes the handle; it tracks the drawer under the finger in both directions.
-        if (chromeVisible && !menuVisible && ((state.destination == HomeDestination.Home && state.homeRootVisible) || state.drawerFraction > 0f)) {
-            val gestureLeft = with(density) { WindowInsets.systemGestures.getLeft(density, LocalLayoutDirection.current).toDp() }
-            val openMenuLabel = stringResource(R.string.navigation_open_menu)
-            Box(Modifier.align(Alignment.CenterStart)
-                .offset { IntOffset((drawerWidthPx * state.drawerFraction).roundToInt(), 0) }
-                .padding(start = if (state.drawerFraction == 0f) gestureLeft else 0.dp)
-                .size(width = 48.dp, height = 80.dp)
-                .semantics { contentDescription = openMenuLabel }
-                .drawerDrag(), contentAlignment = Alignment.CenterStart) {
-                Box(Modifier.width(20.dp).height(72.dp)
-                    .background(palette.background2, RoundedCornerShape(topEnd = 10.dp, bottomEnd = 10.dp)),
-                    contentAlignment = Alignment.Center) {
-                    Image(painterResource(R.drawable.chevron_forward), null,
-                        colorFilter = ColorFilter.tint(palette.text), modifier = Modifier.size(18.dp))
-                }
-            }
-        }
     }
     // Register after nested route handlers so Back closes an open drawer first.
     BackHandler(enabled = state.drawerFraction > 0f) { settleDrawer(false) }
@@ -230,8 +221,9 @@ internal fun HomeToolbar(state: HomeNavigationState) {
     Row(Modifier.fillMaxWidth().onSizeChanged { state.toolbarHeight = with(density) { it.height.toDp() } }
         .glass(state.toolbarHaze, palette.background0).statusBarsPadding()
         .heightIn(min = 56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        NavigationIcon(R.drawable.navigation_menu, stringResource(R.string.navigation_open_menu)) { state.openDrawer?.invoke() }
         BasicText(stringResource(if (state.destination == HomeDestination.Home) R.string.quick_picks else state.destination.title), maxLines = 1, overflow = TextOverflow.Ellipsis, style = typography.l.medium.copy(color = palette.text),
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+            modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
         NavigationIcon(R.drawable.search, stringResource(R.string.navigation_search)) { scope.launch { searchRoute.ensureGlobal("") } }
     }
 }
@@ -265,8 +257,12 @@ internal fun Modifier.glass(state: HazeState, tint: Color): Modifier {
 @Composable
 private fun LibraryDrawerContent(state: HomeNavigationState, onClose: () -> Unit) {
     val (palette, typography) = LocalAppearance.current
-    val recent by remember { Database.playlistPreviewsByDateAddedDesc() }.collectAsState(initial = emptyList())
-    // At least the drawer's height, so the shortcuts sit at the bottom; scrolls with large fonts.
+    val context = LocalContext.current
+    val binder = LocalPlayerServiceBinder.current
+    remember(context) { RadioLibrary.init(context) }
+    val recentSongs by remember { Database.history(3) }.collectAsState(initial = emptyList())
+    val radios by RadioLibrary.saved.collectAsState()
+    // At least the drawer's height, so Downloads sits at the bottom; scrolls with large fonts.
     BoxWithConstraints(Modifier.fillMaxSize()) {
     Column(
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -280,99 +276,121 @@ private fun LibraryDrawerContent(state: HomeNavigationState, onClose: () -> Unit
                 Image(painterResource(R.drawable.musical_notes), null, colorFilter = ColorFilter.tint(palette.onAccent),
                     modifier = Modifier.size(20.dp))
             }
-            Column {
-                BasicText(stringResource(R.string.navigation_library), style = typography.m.semiBold.copy(color = palette.text))
-                BasicText(stringResource(R.string.library_subtitle), style = typography.xxs.copy(color = palette.textSecondary))
+            BasicText(stringResource(R.string.navigation_library), style = typography.m.semiBold.copy(color = palette.text))
+        }
+
+        // Wide, short tiles: they keep their shape; the sections below use the rest of the height.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            HomeDestination.library.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
+                    pair.forEach { destination ->
+                        val selected = state.destination == destination
+                        val label = stringResource(destination.title)
+                        Column(
+                            verticalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 72.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (selected) palette.accent else palette.text.copy(alpha = 0.07f))
+                                .selectable(selected, role = Role.Tab, onClick = { state.select(destination); onClose() })
+                                .semantics { contentDescription = label }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Image(painterResource(destination.icon), null,
+                                colorFilter = ColorFilter.tint(if (selected) palette.onAccent else palette.text),
+                                modifier = Modifier.size(20.dp))
+                            val labelStyle = typography.xs.medium.copy(color = if (selected) palette.onAccent else palette.text)
+                            BasicText(label, maxLines = 2, style = labelStyle, modifier = Modifier.padding(top = 6.dp),
+                                autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = labelStyle.fontSize))
+                        }
+                    }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
             }
         }
 
-        // Tiles grow into free space (no empty gap when there are no playlists yet), within limits.
-        HomeDestination.library.chunked(2).forEach { pair ->
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.weight(1f).heightIn(min = 88.dp, max = 148.dp)
-            ) {
-                pair.forEach { destination ->
-                    val selected = state.destination == destination
-                    val label = stringResource(destination.title)
+        if (recentSongs.isNotEmpty()) Column {
+            SectionTitle(stringResource(R.string.recent_songs))
+            recentSongs.forEach { song ->
+                RecentSongRow(song) {
+                    binder?.player?.forcePlay(song.asMediaItem)
+                    onClose()
+                }
+            }
+        }
+
+        if (radios.isNotEmpty()) Column {
+            SectionTitle(stringResource(R.string.favorite_radios))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
+                radios.forEach { station ->
                     Column(
-                        verticalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.weight(1f).fillMaxHeight()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (selected) palette.accent else palette.text.copy(alpha = 0.07f))
-                            .selectable(selected, role = Role.Tab, onClick = { state.select(destination); onClose() })
-                            .semantics { contentDescription = label }
-                            .padding(12.dp)
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.width(60.dp).clip(RoundedCornerShape(12.dp))
+                            .clickable(role = Role.Button, onClickLabel = station.name) {
+                                binder?.player?.pause()
+                                RadioController.play(context, station, radios)
+                                state.select(HomeDestination.Radio)
+                                onClose()
+                            }
+                            .padding(vertical = 2.dp)
                     ) {
-                        Image(painterResource(destination.icon), null,
-                            colorFilter = ColorFilter.tint(if (selected) palette.onAccent else palette.text),
-                            modifier = Modifier.size(24.dp))
-                        val labelStyle = typography.xs.medium.copy(color = if (selected) palette.onAccent else palette.text)
-                        BasicText(label, maxLines = 2, style = labelStyle,
-                            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = labelStyle.fontSize))
+                        StationArt(station, 52.dp, 14.dp, 15)
+                        BasicText(station.name, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = typography.xxs.copy(color = palette.text, fontSize = 10.sp))
                     }
                 }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
 
-        if (recent.isNotEmpty()) Column {
-            BasicText(stringResource(R.string.recent_playlists).uppercase(),
-                style = typography.xxs.copy(color = palette.textSecondary, letterSpacing = 1.sp),
-                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
-            recent.take(3).forEach { playlist -> RecentPlaylistRow(playlist) { state.openPlaylist?.invoke(playlist.playlist.id); onClose() } }
-        }
-
-        Spacer(Modifier.weight(0.5f))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            val downloads = stringResource(HomeDestination.Downloads.title)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(24.dp))
-                    .background(if (state.destination == HomeDestination.Downloads) palette.accent else palette.text.copy(alpha = 0.07f))
-                    .selectable(state.destination == HomeDestination.Downloads, role = Role.Tab,
-                        onClick = { state.select(HomeDestination.Downloads); onClose() })
-            ) {
-                val tint = if (state.destination == HomeDestination.Downloads) palette.onAccent else palette.text
-                Image(painterResource(HomeDestination.Downloads.icon), null, colorFilter = ColorFilter.tint(tint), modifier = Modifier.size(18.dp))
-                BasicText(downloads, style = typography.xs.copy(color = tint))
-            }
-            val settings = stringResource(HomeDestination.Settings.title)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(24.dp))
-                    .background(palette.text.copy(alpha = 0.07f))
-                    .clickable(role = Role.Button, onClickLabel = settings) { state.select(HomeDestination.Settings); onClose() }
-                    .semantics { contentDescription = settings }
-            ) {
-                Image(painterResource(R.drawable.settings), null, colorFilter = ColorFilter.tint(palette.text), modifier = Modifier.size(20.dp))
-            }
+        Spacer(Modifier.weight(1f))
+        val downloadsSelected = state.destination == HomeDestination.Downloads
+        val tint = if (downloadsSelected) palette.onAccent else palette.text
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                .background(if (downloadsSelected) palette.accent else palette.text.copy(alpha = 0.07f))
+                .selectable(downloadsSelected, role = Role.Tab,
+                    onClick = { state.select(HomeDestination.Downloads); onClose() })
+        ) {
+            Image(painterResource(HomeDestination.Downloads.icon), null, colorFilter = ColorFilter.tint(tint), modifier = Modifier.size(18.dp))
+            BasicText(stringResource(HomeDestination.Downloads.title), style = typography.xs.copy(color = tint))
         }
     }    }
 }
 
 @Composable
-private fun RecentPlaylistRow(preview: PlaylistPreview, onClick: () -> Unit) {
+private fun SectionTitle(text: String) {
     val (palette, typography) = LocalAppearance.current
+    BasicText(text.uppercase(), style = typography.xxs.copy(color = palette.textSecondary, letterSpacing = 1.sp),
+        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+}
+
+@Composable
+private fun RecentSongRow(song: Song, onClick: () -> Unit) {
+    val (palette, typography) = LocalAppearance.current
+    val play = stringResource(R.string.radio_play)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 4.dp, vertical = 6.dp)
+            .clickable(role = Role.Button, onClickLabel = play, onClick = onClick).padding(horizontal = 4.dp, vertical = 6.dp)
     ) {
-        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(palette.text.copy(alpha = 0.1f)),
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(palette.text.copy(alpha = 0.1f)),
             contentAlignment = Alignment.Center) {
-            Image(painterResource(R.drawable.playlist), null, colorFilter = ColorFilter.tint(palette.textSecondary),
+            Image(painterResource(R.drawable.musical_notes), null, colorFilter = ColorFilter.tint(palette.textSecondary),
                 modifier = Modifier.size(20.dp))
-            preview.thumbnail?.let {
-                AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            song.thumbnailUrl?.let {
+                AsyncImage(model = it.thumbnail(132), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             }
         }
         Column(Modifier.weight(1f)) {
-            BasicText(preview.playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = typography.xs.copy(color = palette.text))
-            BasicText(pluralStringResource(R.plurals.song_count_plural, preview.songCount, preview.songCount),
-                style = typography.xxs.copy(color = palette.textSecondary))
+            BasicText(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = typography.xs.copy(color = palette.text))
+            song.artistsText?.let {
+                BasicText(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = typography.xxs.copy(color = palette.textSecondary))
+            }
         }
+        Image(painterResource(R.drawable.play), null, colorFilter = ColorFilter.tint(palette.text), modifier = Modifier.size(18.dp))
     }
 }

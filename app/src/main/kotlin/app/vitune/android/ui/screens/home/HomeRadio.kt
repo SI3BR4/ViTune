@@ -61,6 +61,16 @@ import androidx.compose.ui.unit.sp
 import app.vitune.android.LocalPlayerAwareWindowInsets
 import app.vitune.android.LocalPlayerServiceBinder
 import app.vitune.android.R
+import androidx.media3.common.MediaItem
+import app.vitune.android.Database
+import app.vitune.android.query
+import app.vitune.android.internal
+import app.vitune.android.radio.findRadioSong
+import app.vitune.android.radio.parseRadioTitle
+import app.vitune.android.service.PrecacheService
+import app.vitune.android.utils.thumbnail
+import app.vitune.android.utils.toast
+import kotlinx.coroutines.flow.flowOf
 import app.vitune.android.radio.RadioBrowser
 import app.vitune.android.radio.RadioCategory
 import app.vitune.android.radio.RadioController
@@ -285,7 +295,7 @@ private fun Message(text: String) {
 }
 
 @Composable
-private fun StationArt(station: RadioStation, size: Dp, corner: Dp, fontSize: Int) {
+internal fun StationArt(station: RadioStation, size: Dp, corner: Dp, fontSize: Int) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier.size(size).clip(RoundedCornerShape(corner)).background(station.color())
@@ -366,12 +376,12 @@ private fun StationPlaceholder() {
 }
 
 @Composable
-private fun StatusLine(station: RadioStation) {
+private fun StatusLine(station: RadioStation, showSong: Boolean = true) {
     val (palette, typography) = LocalAppearance.current
     val text = when {
         RadioController.hasError -> stringResource(R.string.radio_stream_error)
         RadioController.isBuffering -> stringResource(R.string.radio_connecting)
-        else -> RadioController.nowPlaying ?: stringResource(R.string.radio_live)
+        else -> RadioController.nowPlaying?.takeIf { showSong } ?: stringResource(R.string.radio_live)
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (!RadioController.hasError && !RadioController.isBuffering) Box(
@@ -457,17 +467,9 @@ private fun RadioNowPlaying(station: RadioStation, saved: Boolean, onClose: () -
             style = typography.xxs.copy(color = palette.textSecondary), modifier = Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(14.dp))
         Box(Modifier.clip(RoundedCornerShape(16.dp)).background(palette.background1).padding(horizontal = 14.dp, vertical = 6.dp)) {
-            StatusLine(station)
+            StatusLine(station, showSong = false)
         }
-        RadioController.nowPlaying?.let { song ->
-            Column(
-                Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(palette.background1).padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                BasicText(stringResource(R.string.radio_playing_now), style = typography.xxs.copy(color = palette.textSecondary))
-                BasicText(song, maxLines = 2, overflow = TextOverflow.Ellipsis, style = typography.xs.copy(color = palette.text))
-            }
-        }
+        RadioController.nowPlaying?.let { song -> RadioSongCard(song) }
         Spacer(Modifier.height(24.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(24.dp)) {
             RoundIcon(R.drawable.play_skip_back, stringResource(R.string.radio_previous), Color.Transparent, palette.text, 52.dp) {
@@ -549,5 +551,77 @@ private fun Pill(icon: Int?, iconTint: Color, text: String, onClick: () -> Unit)
     ) {
         if (icon != null) Image(painterResource(icon), null, colorFilter = ColorFilter.tint(iconTint), modifier = Modifier.size(16.dp))
         BasicText(text, maxLines = 1, style = typography.xxs.copy(color = palette.text))
+    }
+}
+
+/** The song the station announces, found in the app's own catalog so it can be liked or downloaded. */
+@Composable
+private fun RadioSongCard(raw: String) {
+    val context = LocalContext.current
+    val (palette, typography) = LocalAppearance.current
+    val announced = remember(raw) { parseRadioTitle(raw) }
+    var match by remember(raw) { mutableStateOf<MediaItem?>(null) }
+    var searching by remember(raw) { mutableStateOf(true) }
+    LaunchedEffect(raw) {
+        searching = true
+        // Stations often send the title a moment before the song starts; wait so quick changes do not search twice.
+        delay(800)
+        match = announced?.let { runCatching { findRadioSong(it) }.getOrNull() }
+        searching = false
+    }
+    val likedAt by remember(match?.mediaId) { match?.mediaId?.let { Database.likedAt(it) } ?: flowOf(null) }.collectAsState(initial = null)
+    val notFound = stringResource(R.string.radio_song_not_found)
+    val stillSearching = stringResource(R.string.radio_song_searching)
+    fun withMatch(action: (MediaItem) -> Unit) {
+        when {
+            match != null -> action(match!!)
+            searching -> context.toast(stillSearching)
+            else -> context.toast(notFound)
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            .background(palette.background1).border(1.dp, palette.accent, RoundedCornerShape(18.dp))
+            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp)
+    ) {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(palette.background2), contentAlignment = Alignment.Center) {
+            Image(painterResource(R.drawable.musical_notes), null, colorFilter = ColorFilter.tint(palette.textSecondary), modifier = Modifier.size(20.dp))
+            match?.mediaMetadata?.artworkUri?.let {
+                AsyncImage(model = it.thumbnail(144), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            BasicText(stringResource(R.string.radio_playing_now), style = typography.xxs.copy(color = palette.textSecondary))
+            BasicText(announced?.title ?: raw, maxLines = 2, overflow = TextOverflow.Ellipsis, style = typography.xs.medium.copy(color = palette.text))
+            announced?.artist?.let {
+                BasicText(it, maxLines = 1, overflow = TextOverflow.Ellipsis, style = typography.xxs.copy(color = palette.textSecondary))
+            }
+        }
+        val liked = likedAt != null
+        RoundIcon(
+            if (liked) R.drawable.heart else R.drawable.heart_outline,
+            stringResource(if (liked) R.string.radio_song_unlike else R.string.radio_song_like),
+            palette.accent, if (liked) palette.red else palette.onAccent, 44.dp
+        ) {
+            withMatch { media ->
+                query {
+                    Database.internal.runInTransaction {
+                        Database.insert(media)
+                        Database.like(media.mediaId, if (liked) null else System.currentTimeMillis())
+                    }
+                }
+                if (!liked) context.toast(context.getString(R.string.radio_song_liked))
+            }
+        }
+        RoundIcon(R.drawable.download, stringResource(R.string.radio_song_download), palette.background2, palette.text, 44.dp) {
+            withMatch { media ->
+                runCatching {
+                    PrecacheService.scheduleCache(context.applicationContext, media)
+                    context.toast(context.getString(R.string.pre_cache_requested))
+                }.onFailure { context.toast(context.getString(R.string.error_pre_cache)) }
+            }
+        }
     }
 }
