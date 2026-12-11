@@ -73,7 +73,59 @@ import app.vitune.providers.innertube.Innertube
 import app.vitune.providers.innertube.models.NavigationEndpoint
 import app.vitune.providers.innertube.models.bodies.NextBody
 import app.vitune.providers.innertube.requests.relatedPage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private const val FAVORITE_SEEDS_RECENT = 3
+private const val FAVORITE_SEEDS_RANDOM = 2
+
+/**
+ * Builds the quick picks from several favourite songs: asks YouTube Music for songs related to
+ * each one, mixes the answers and leaves out repeats and songs that are already favourites.
+ */
+internal suspend fun relatedPageFromFavorites(
+    seeds: List<String>,
+    favoriteIds: Set<String>
+): Result<Innertube.RelatedPage?> = coroutineScope {
+    val pages = seeds
+        .map { id -> async { Innertube.relatedPage(NextBody(videoId = id)) } }
+        .awaitAll()
+    val found = pages.mapNotNull { it?.getOrNull() }
+    if (found.isEmpty()) {
+        return@coroutineScope pages.firstNotNullOfOrNull { it?.exceptionOrNull() }
+            ?.let { Result.failure(it) } ?: Result.success(null)
+    }
+    Result.success(mergeRelatedPages(found, favoriteIds))
+}
+
+internal fun mergeRelatedPages(
+    pages: List<Innertube.RelatedPage>,
+    excludedSongIds: Set<String>
+): Innertube.RelatedPage {
+    fun <T> interleave(lists: List<List<T>>): List<T> {
+        val result = mutableListOf<T>()
+        val longest = lists.maxOfOrNull { it.size } ?: 0
+        for (index in 0 until longest) lists.forEach { list -> list.getOrNull(index)?.let(result::add) }
+        return result
+    }
+    fun <T : Innertube.Item> List<T>.unique(excluded: Set<String> = emptySet()) =
+        mapNotNull { item -> runCatching { item.key }.getOrNull()?.let { it to item } }
+            .filter { (key, _) -> key !in excluded }
+            .distinctBy { (key, _) -> key }
+            .map { (_, item) -> item }
+
+    return Innertube.RelatedPage(
+        songs = interleave(pages.map { it.songs.orEmpty() }).unique(excludedSongIds),
+        playlists = interleave(pages.map { it.playlists.orEmpty() }).unique(),
+        albums = interleave(pages.map { it.albums.orEmpty() }).unique(),
+        artists = interleave(pages.map { it.artists.orEmpty() }).unique()
+    )
+}
 
 @Route
 @Composable
@@ -92,6 +144,7 @@ fun QuickPicks(
     var trending by persist<Song?>("home/trending")
 
     var relatedPageResult by persist<Result<Innertube.RelatedPage?>?>(tag = "home/relatedPageResult")
+    var favoritesSeedKey by persist<String?>("home/favoritesSeedKey")
 
     LaunchedEffect(relatedPageResult, DataPreferences.shouldCacheQuickPicks) {
         if (DataPreferences.shouldCacheQuickPicks)
@@ -129,6 +182,27 @@ fun QuickPicks(
                     .events()
                     .distinctUntilChanged()
                     .collect { handleSong(it.firstOrNull()?.song) }
+
+            DataPreferences.QuickPicksSource.Favorites ->
+                Database
+                    .favoritesByLikedAtDesc()
+                    .map { songs -> songs.map { it.id } }
+                    .distinctUntilChanged()
+                    .collectLatest { favoriteIds ->
+                        // Without favorites, keep the previous behaviour (most played song).
+                        if (favoriteIds.isEmpty()) {
+                            handleSong(Database.trending().first().firstOrNull())
+                            return@collectLatest
+                        }
+                        val seeds = favoriteIds.take(FAVORITE_SEEDS_RECENT) +
+                            favoriteIds.drop(FAVORITE_SEEDS_RECENT).shuffled().take(FAVORITE_SEEDS_RANDOM)
+                        val seedKey = seeds.sorted().joinToString(",")
+                        if (relatedPageResult?.getOrNull() != null && favoritesSeedKey == seedKey) return@collectLatest
+                        val result = relatedPageFromFavorites(seeds, favoriteIds.toSet())
+                        trending = null
+                        favoritesSeedKey = seedKey
+                        relatedPageResult = result
+                    }
         }
     }
 

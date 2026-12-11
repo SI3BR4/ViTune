@@ -56,17 +56,23 @@ class NavigationRegressionTest {
                 assertTrue("Appearance settings failed to return", device.wait(Until.hasObject(By.text(context.getString(R.string.color_source))), 5000))
                 tab("Configurações") // reselecting the current tab must be safe
                 tab("Offline")
-                tab("Explorar")
+                tab("Rádio")
                 tab("Início")
             }
-            tab("Explorar")
-            val more = requireNotNull(device.wait(Until.findObject(By.text("Mais")), 30000)) { "Explore data unavailable for click test" }
-            more.click()
-            assertTrue("Explore item did not open", device.wait(Until.hasObject(By.desc(context.getString(R.string.navigation_back))), 10000))
-            device.pressBack()
-            assertTrue(device.wait(Until.hasObject(By.text("Mais")), 10000))
-            assertFalse("Duplicate Explore title", device.hasObject(By.text("Descubra")))
-            capture("explore-compact")
+            assertFalse("Explore still in bottom bar", device.hasObject(By.desc("Explorar")))
+            tab("Rádio")
+            assertTrue("Radio discover missing", device.wait(Until.hasObject(By.text("Descobrir")), 10000))
+            requireNotNull(device.findObject(By.text("Minhas rádios"))).click()
+            // Either the empty message or at least one saved station (hearts are filled), within 5 s.
+            assertTrue("Saved stations view blank", (1..10).any {
+                device.wait(Until.hasObject(By.text(context.getString(R.string.radio_empty_saved))), 250) ||
+                    device.wait(Until.hasObject(By.desc(context.getString(R.string.radio_saved))), 250)
+            })
+            requireNotNull(device.findObject(By.text("Descobrir"))).click()
+            assertTrue("Radio categories missing", device.wait(Until.hasObject(By.text("Sertanejo")), 5000))
+            // Stations come from the internet; wait for them or for the offline message, whichever shows.
+            device.wait(Until.hasObject(By.desc(context.getString(R.string.radio_save))), 20000)
+            capture("radio-discover")
             tab("Configurações")
             assertTrue("Appearance tab did not become visible", device.wait(Until.hasObject(By.text("Aparência")), 10000))
             assertEquals(1, device.findObjects(By.text("Aparência")).size)
@@ -101,6 +107,7 @@ class NavigationRegressionTest {
             device.swipe(device.displayWidth / 2, device.displayHeight / 2, 10, device.displayHeight / 2, 35)
             assertTrue("Drawer did not close from middle", device.wait(Until.gone(By.text("Sua biblioteca")), 5000))
             openDrawerFromHome()
+            capture("drawer")
             requireNotNull(device.findObject(By.text("Playlists"))).click()
             assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.new_playlist))), 5000))
             assertTrue("Handle visible in playlists", device.wait(Until.gone(By.desc("Abrir menu lateral")), 5000))

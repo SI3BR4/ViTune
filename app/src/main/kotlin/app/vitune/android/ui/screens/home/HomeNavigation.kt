@@ -13,12 +13,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
+import app.vitune.android.Database
+import app.vitune.android.models.PlaylistPreview
+import app.vitune.android.utils.semiBold
+import coil3.compose.AsyncImage
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -41,10 +55,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-/** IDs 0..6 retain the meaning of the existing home tabs. No library migration. */
+/** IDs keep the meaning of the existing home tabs (1, the old Explore tab, is retired). No library migration. */
 internal enum class HomeDestination(val id: Int, val title: Int, val icon: Int) {
     Home(0, R.string.navigation_home, R.drawable.navigation_home),
-    Explore(1, R.string.navigation_explore, R.drawable.globe),
     Playlists(3, R.string.playlists, R.drawable.playlist),
     Artists(4, R.string.artists, R.drawable.person),
     Albums(5, R.string.albums, R.drawable.disc),
@@ -53,11 +66,12 @@ internal enum class HomeDestination(val id: Int, val title: Int, val icon: Int) 
     Favorites(8, R.string.favorites, R.drawable.heart),
     Downloads(9, R.string.navigation_downloads, R.drawable.navigation_downloads),
     Settings(10, R.string.navigation_settings, R.drawable.settings),
-    Offline(11, R.string.offline, R.drawable.airplane);
+    Offline(11, R.string.offline, R.drawable.airplane),
+    Radio(12, R.string.navigation_radio, R.drawable.radio);
 
     companion object {
-        val primary = listOf(Home, Explore, Offline, Settings)
-        val library = listOf(History, Favorites, Playlists, Artists, Albums, Local)
+        val primary = listOf(Home, Radio, Offline, Settings)
+        val library = listOf(Favorites, History, Playlists, Artists, Albums, Local)
     }
 }
 
@@ -71,6 +85,11 @@ internal class HomeNavigationState(
     var closeRoute: (() -> Unit)? = null
     var homeRootVisible by mutableStateOf(false)
     var drawerFraction by mutableFloatStateOf(0f)
+    var openPlaylist: ((Long) -> Unit)? = null
+    /** Everything under the bars, blurred by the bottom bar and the drawer. */
+    val haze = HazeState()
+    /** The current tab's content, blurred by the top toolbar. */
+    val toolbarHaze = HazeState()
     fun select(destination: HomeDestination) {
         closeRoute?.invoke()
         if (selected.value != destination.id) selected.value = destination.id
@@ -106,7 +125,7 @@ internal fun HomeNavigationHost(
         state.select(HomeDestination.Home)
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val drawerWidth = minOf(340.dp, (maxWidth - 48.dp).coerceAtLeast(0.dp))
+        val drawerWidth = minOf(320.dp, (maxWidth - 56.dp).coerceAtLeast(0.dp))
         val drawerWidthPx = with(density) { drawerWidth.toPx() }.coerceAtLeast(1f)
         fun Modifier.drawerDrag(): Modifier = pointerInput(drawerWidthPx) {
             detectHorizontalDragGestures(
@@ -121,7 +140,7 @@ internal fun HomeNavigationHost(
         content()
         if (chromeVisible && !menuVisible) {
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                    .background(palette.background1).navigationBarsPadding()) {
+                    .glass(state.haze, palette.background1).navigationBarsPadding()) {
                     Row(Modifier.fillMaxWidth().onSizeChanged {
                         state.barHeight = with(density) { it.height.toDp() }
                     }.heightIn(min = 72.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -164,35 +183,16 @@ internal fun HomeNavigationHost(
                 .background(palette.background0.copy(alpha = 0.65f * state.drawerFraction))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { settleDrawer(false) })
             ModalDrawerSheet(
-                drawerContainerColor = palette.background1,
+                drawerContainerColor = androidx.compose.ui.graphics.Color.Transparent,
                 drawerContentColor = palette.text,
+                drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
                 modifier = Modifier.drawerDrag()
                     .offset { IntOffset((drawerWidthPx * (state.drawerFraction - 1f)).roundToInt(), 0) }
                     .width(drawerWidth).fillMaxHeight()
+                    .clip(RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp))
+                    .glass(state.haze, palette.background1)
             ) {
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        BasicText(stringResource(R.string.navigation_library), style = typography.m.copy(color = palette.text),
-                            modifier = Modifier.weight(1f).padding(12.dp))
-                    }
-                    HomeDestination.library.forEach { destination ->
-                        val label = stringResource(destination.title)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                                .background(if (state.destination == destination) palette.background2 else palette.background1)
-                                .selectable(state.destination == destination,
-                                    interactionSource = remember { MutableInteractionSource() }, indication = null,
-                                    role = Role.Tab, onClick = { state.select(destination); settleDrawer(false) })
-                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                        ) {
-                            Image(painterResource(destination.icon), null, colorFilter = ColorFilter.tint(palette.text),
-                                modifier = Modifier.size(24.dp))
-                            BasicText(label, style = typography.s.copy(color = palette.text))
-                        }
-                    }
-                }
+                LibraryDrawerContent(state, onClose = { settleDrawer(false) })
             }
         }
         // Only Home exposes the handle; it tracks the drawer under the finger in both directions.
@@ -228,7 +228,7 @@ internal fun HomeToolbar(state: HomeNavigationState) {
         onDispose { state.homeRootVisible = false }
     }
     Row(Modifier.fillMaxWidth().onSizeChanged { state.toolbarHeight = with(density) { it.height.toDp() } }
-        .background(palette.background0).statusBarsPadding()
+        .glass(state.toolbarHaze, palette.background0).statusBarsPadding()
         .heightIn(min = 56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicText(stringResource(if (state.destination == HomeDestination.Home) R.string.quick_picks else state.destination.title), maxLines = 1, overflow = TextOverflow.Ellipsis, style = typography.l.medium.copy(color = palette.text),
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
@@ -244,5 +244,135 @@ private fun NavigationIcon(icon: Int, label: String, onClick: () -> Unit) {
         contentAlignment = Alignment.Center) {
         Image(painterResource(icon), label, colorFilter = ColorFilter.tint(palette.text),
             modifier = Modifier.size(24.dp))
+    }
+}
+
+/** Frosted glass: blurs what is behind (Android 12+); older phones get a translucent fill. */
+@Composable
+internal fun Modifier.glass(state: HazeState, tint: Color): Modifier {
+    val style = remember(tint) {
+        HazeBlurStyle {
+            backgroundColor(tint)
+            blurRadius(24.dp)
+            noiseFactor(0f)
+            colorEffects(listOf(HazeColorEffect.tint(tint.copy(alpha = 0.62f))))
+            fallbackColorEffect(HazeColorEffect.tint(tint.copy(alpha = 0.94f)))
+        }
+    }
+    return hazeBlur(HazeInput.Sources(state), style)
+}
+
+@Composable
+private fun LibraryDrawerContent(state: HomeNavigationState, onClose: () -> Unit) {
+    val (palette, typography) = LocalAppearance.current
+    val recent by remember { Database.playlistPreviewsByDateAddedDesc() }.collectAsState(initial = emptyList())
+    // At least the drawer's height, so the shortcuts sit at the bottom; scrolls with large fonts.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .heightIn(min = maxHeight)
+            .statusBarsPadding().navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 20.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(40.dp).background(palette.accent, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                Image(painterResource(R.drawable.musical_notes), null, colorFilter = ColorFilter.tint(palette.onAccent),
+                    modifier = Modifier.size(20.dp))
+            }
+            Column {
+                BasicText(stringResource(R.string.navigation_library), style = typography.m.semiBold.copy(color = palette.text))
+                BasicText(stringResource(R.string.library_subtitle), style = typography.xxs.copy(color = palette.textSecondary))
+            }
+        }
+
+        // Tiles grow into free space (no empty gap when there are no playlists yet), within limits.
+        HomeDestination.library.chunked(2).forEach { pair ->
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 88.dp, max = 148.dp)
+            ) {
+                pair.forEach { destination ->
+                    val selected = state.destination == destination
+                    val label = stringResource(destination.title)
+                    Column(
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.weight(1f).fillMaxHeight()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (selected) palette.accent else palette.text.copy(alpha = 0.07f))
+                            .selectable(selected, role = Role.Tab, onClick = { state.select(destination); onClose() })
+                            .semantics { contentDescription = label }
+                            .padding(12.dp)
+                    ) {
+                        Image(painterResource(destination.icon), null,
+                            colorFilter = ColorFilter.tint(if (selected) palette.onAccent else palette.text),
+                            modifier = Modifier.size(24.dp))
+                        val labelStyle = typography.xs.medium.copy(color = if (selected) palette.onAccent else palette.text)
+                        BasicText(label, maxLines = 2, style = labelStyle,
+                            autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = labelStyle.fontSize))
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+
+        if (recent.isNotEmpty()) Column {
+            BasicText(stringResource(R.string.recent_playlists).uppercase(),
+                style = typography.xxs.copy(color = palette.textSecondary, letterSpacing = 1.sp),
+                modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+            recent.take(3).forEach { playlist -> RecentPlaylistRow(playlist) { state.openPlaylist?.invoke(playlist.playlist.id); onClose() } }
+        }
+
+        Spacer(Modifier.weight(0.5f))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            val downloads = stringResource(HomeDestination.Downloads.title)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(24.dp))
+                    .background(if (state.destination == HomeDestination.Downloads) palette.accent else palette.text.copy(alpha = 0.07f))
+                    .selectable(state.destination == HomeDestination.Downloads, role = Role.Tab,
+                        onClick = { state.select(HomeDestination.Downloads); onClose() })
+            ) {
+                val tint = if (state.destination == HomeDestination.Downloads) palette.onAccent else palette.text
+                Image(painterResource(HomeDestination.Downloads.icon), null, colorFilter = ColorFilter.tint(tint), modifier = Modifier.size(18.dp))
+                BasicText(downloads, style = typography.xs.copy(color = tint))
+            }
+            val settings = stringResource(HomeDestination.Settings.title)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(24.dp))
+                    .background(palette.text.copy(alpha = 0.07f))
+                    .clickable(role = Role.Button, onClickLabel = settings) { state.select(HomeDestination.Settings); onClose() }
+                    .semantics { contentDescription = settings }
+            ) {
+                Image(painterResource(R.drawable.settings), null, colorFilter = ColorFilter.tint(palette.text), modifier = Modifier.size(20.dp))
+            }
+        }
+    }    }
+}
+
+@Composable
+private fun RecentPlaylistRow(preview: PlaylistPreview, onClick: () -> Unit) {
+    val (palette, typography) = LocalAppearance.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 4.dp, vertical = 6.dp)
+    ) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(palette.text.copy(alpha = 0.1f)),
+            contentAlignment = Alignment.Center) {
+            Image(painterResource(R.drawable.playlist), null, colorFilter = ColorFilter.tint(palette.textSecondary),
+                modifier = Modifier.size(20.dp))
+            preview.thumbnail?.let {
+                AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            BasicText(preview.playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = typography.xs.copy(color = palette.text))
+            BasicText(pluralStringResource(R.plurals.song_count_plural, preview.songCount, preview.songCount),
+                style = typography.xxs.copy(color = palette.textSecondary))
+        }
     }
 }

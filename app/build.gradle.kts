@@ -212,6 +212,8 @@ dependencies {
     runtimeOnly(projects.core.materialCompat)
 
     implementation(libs.exoplayer)
+    implementation(libs.exoplayer.hls)
+    implementation(libs.haze)
     implementation(libs.exoplayer.workmanager)
     implementation(libs.media3.session)
     implementation(libs.media)

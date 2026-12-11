@@ -1,6 +1,8 @@
 package app.vitune.android.ui.screens.home
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.Modifier
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.res.stringResource
@@ -43,11 +45,15 @@ internal fun HomeScreen(navigation: HomeNavigationState) {
     val saveableStateHolder = rememberSaveableStateHolder()
     PersistMapCleanup("home/")
 
+    Box(Modifier.fillMaxSize().hazeSource(navigation.haze)) {
     RouteHandler {
             SideEffect { navigation.closeRoute = { replace(null) } }
             fun openHomeRoute(route: NavigationRoute, vararg parameters: Any?) {
                 parameters.forEachIndexed { index, value -> args[index] = value }
                 replace(route)
+            }
+            SideEffect {
+                navigation.openPlaylist = { id -> openHomeRoute(localPlaylistRoute, id) }
             }
             GlobalRoutes()
     
@@ -72,20 +78,22 @@ internal fun HomeScreen(navigation: HomeNavigationState) {
             }
     
                 Content {
-                Column {
-                    HomeToolbar(navigation)
+                Box(Modifier.fillMaxSize()) {
                     val insets = LocalPlayerAwareWindowInsets.current
                     CompositionLocalProvider(
-                        LocalPlayerAwareWindowInsets provides insets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                        // Content runs under the glass toolbar, so lists start below it and scroll behind it.
+                        LocalPlayerAwareWindowInsets provides insets
+                            .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                            .add(WindowInsets(top = navigation.toolbarHeight)),
                         LocalScreenHeading provides stringResource(when (navigation.destination) {
                             HomeDestination.Home -> R.string.quick_picks
-                            HomeDestination.Explore -> R.string.discover
                             HomeDestination.Local -> R.string.local
                             else -> navigation.destination.title
                         }),
                         LocalScreenSearchAvailable provides true
                     ) {
                         val currentTabIndex = navigation.destination.id
+                        Box(Modifier.fillMaxSize().hazeSource(navigation.toolbarHaze)) {
                         saveableStateHolder.SaveableStateProvider(key = currentTabIndex) {
                             val onSearchClick = { openHomeRoute(searchRoute, "") }
                             when (currentTabIndex) {
@@ -104,16 +112,8 @@ internal fun HomeScreen(navigation: HomeNavigationState) {
                                     showHeader = false
                                 )
         
-                                1 -> HomeDiscovery(
-                                    onMoodClick = { mood -> openHomeRoute(moodRoute, mood.toUiMood()) },
-                                    onNewReleaseAlbumClick = { openHomeRoute(albumRoute, it) },
-                                    onSearchClick = onSearchClick,
-                                    onMoreMoodsClick = { openHomeRoute(moreMoodsRoute) },
-                                    onMoreAlbumsClick = { openHomeRoute(moreAlbumsRoute) },
-                                    onPlaylistClick = { openHomeRoute(playlistRoute, it, null, null, true) }
-                                )
-        
-        
+                                12 -> HomeRadio()
+
                                 3 -> HomePlaylists(
                                     onBuiltInPlaylist = { openHomeRoute(builtInPlaylistRoute, it) },
                                     onPlaylistClick = { openHomeRoute(localPlaylistRoute, it.id) },
@@ -138,8 +138,11 @@ internal fun HomeScreen(navigation: HomeNavigationState) {
                                 )
                             }
                         }
+                        }
                     }
+                    HomeToolbar(navigation)
                 }
             }
         }
+    }
 }

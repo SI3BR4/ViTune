@@ -21,7 +21,7 @@ object DataPreferences : GlobalPreferencesHolder() {
     var topListLength by topListLengthProperty
     val topListPeriodProperty = enum(TopListPeriod.AllTime)
     var topListPeriod by topListPeriodProperty
-    var quickPicksSource by enum(QuickPicksSource.Trending)
+    var quickPicksSource by enum(QuickPicksSource.Favorites)
     var versionCheckPeriod by enum(VersionCheckPeriod.Off)
     var shouldCacheQuickPicks by boolean(true)
     var cachedQuickPicks by json(Innertube.RelatedPage())
@@ -40,7 +40,8 @@ object DataPreferences : GlobalPreferencesHolder() {
 
     enum class QuickPicksSource(val displayName: @Composable () -> String) {
         Trending(displayName = { stringResource(R.string.trending) }),
-        LastInteraction(displayName = { stringResource(R.string.last_interaction) })
+        LastInteraction(displayName = { stringResource(R.string.last_interaction) }),
+        Favorites(displayName = { stringResource(R.string.quick_picks_from_favorites) })
     }
 
     @Suppress("unused")
