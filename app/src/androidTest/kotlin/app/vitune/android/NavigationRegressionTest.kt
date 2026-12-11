@@ -102,7 +102,9 @@ class NavigationRegressionTest {
             assertTrue("Drawer did not close on drag", device.wait(Until.gone(By.text("Sua biblioteca")), 5000))
             // Open by dragging from the left edge (just inside Android's Back area), and close from the middle of the sheet.
             val edgeDensity = context.resources.displayMetrics.density
-            val edgeX = (40 * edgeDensity).toInt()
+            // The drag strip starts where Android's Back gesture area ends: ~0 with buttons, ~24 dp with gestures.
+            val gestureNav = device.executeShellCommand("settings get secure navigation_mode").trim() == "2"
+            val edgeX = ((if (gestureNav) 40 else 12) * edgeDensity).toInt()
             val edgeY = device.displayHeight / 3
             device.swipe(edgeX, edgeY, device.displayWidth - 12, edgeY, 35)
             assertTrue("Drawer did not open from edge", device.wait(Until.hasObject(By.text("Sua biblioteca")), 5000))
