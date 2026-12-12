@@ -82,6 +82,7 @@ import app.vitune.android.ui.screens.player.Thumbnail
 import app.vitune.android.ui.screens.playlistRoute
 import app.vitune.android.ui.screens.searchResultRoute
 import app.vitune.android.ui.screens.settingsRoute
+import app.vitune.android.utils.DeviceDownloads
 import app.vitune.android.utils.DisposableListener
 import app.vitune.android.utils.KeyedCrossfade
 import app.vitune.android.utils.LocalMonetCompat
@@ -542,6 +543,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, Configurati
                 .build()
         )
         Dependencies.init(this)
+        DeviceDownloads.init(this)
 
         MonetCompat.debugLog = BuildConfig.DEBUG
         super.onCreate()

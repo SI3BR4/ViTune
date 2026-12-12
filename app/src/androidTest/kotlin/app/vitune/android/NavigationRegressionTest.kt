@@ -127,6 +127,16 @@ class NavigationRegressionTest {
             device.pressBack()
             assertTrue(device.wait(Until.gone(By.text("Sua biblioteca")), 5000))
 
+            // Downloads now lists only songs saved as files on the phone, not the player's cache.
+            openDrawerFromHome()
+            requireNotNull(device.findObject(By.text("Downloads"))).click()
+            assertTrue("Downloads header missing",
+                device.wait(Until.hasObject(By.text(strings.getString(R.string.device_downloads_header))), 5000))
+            assertTrue(device.hasObject(By.text(strings.getString(R.string.device_downloads_header_detail))))
+            assertFalse("Old downloads header still visible", device.hasObject(By.text("Baixadas pelo ViTune")))
+            capture("downloads")
+            tab("Início")
+
             device.executeShellCommand("settings put system font_scale 1.5")
             try {
                 tab("Offline")

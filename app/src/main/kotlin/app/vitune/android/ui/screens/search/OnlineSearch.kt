@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,8 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -68,16 +65,6 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.time.Duration.Companion.milliseconds
-
-/** Styles to explore when nothing is typed yet: tapping one searches for it. */
-private val genres = listOf(
-    R.string.search_genre_sertanejo to listOf(Color(0xFFC2410C), Color(0xFFF59E0B)),
-    R.string.search_genre_pop to listOf(Color(0xFFBE185D), Color(0xFF8B5CF6)),
-    R.string.search_genre_funk to listOf(Color(0xFF15803D), Color(0xFF84CC16)),
-    R.string.search_genre_rock to listOf(Color(0xFF991B1B), Color(0xFF1F2937)),
-    R.string.search_genre_gospel to listOf(Color(0xFF1D4ED8), Color(0xFF06B6D4)),
-    R.string.search_genre_chill to listOf(Color(0xFF0F766E), Color(0xFF4F46E5))
-)
 
 @Composable
 fun OnlineSearch(
@@ -179,35 +166,6 @@ fun OnlineSearch(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     ) {
                         history.take(12).forEach { searchQuery -> RecentChip(searchQuery, onSearch) }
-                    }
-                }
-            }
-
-            item(key = "genres-title") {
-                SectionTitle(stringResource(R.string.search_explore_genres), Modifier.padding(start = 20.dp, top = 24.dp, bottom = 10.dp))
-            }
-            item(key = "genres") {
-                Box(Modifier.padding(horizontal = 16.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        genres.chunked(2).forEach { pair ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                pair.forEach { (name, colors) ->
-                                    val label = stringResource(name)
-                                    Box(
-                                        contentAlignment = Alignment.BottomStart,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 64.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .background(Brush.linearGradient(colors))
-                                            .clickable(role = Role.Button) { onSearch(label) }
-                                            .padding(12.dp)
-                                    ) {
-                                        BasicText(label, maxLines = 1, style = typography.xs.semiBold.copy(color = Color.White))
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }

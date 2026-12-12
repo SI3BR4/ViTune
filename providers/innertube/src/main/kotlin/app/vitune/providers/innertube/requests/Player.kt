@@ -70,3 +70,28 @@ suspend fun Innertube.player(
         Context.DefaultTV
     )
 }
+
+/**
+ * Clients to ask, one by one, for a backup audio link: first those YouTube serves whole links
+ * to without extra tokens, then the ones [player] uses.
+ */
+val Innertube.backupPlayerContexts: List<Context>
+    get() = listOf(
+        Context.DefaultVisionOS,
+        Context.DefaultIOSProducer,
+        Context.DefaultIOS,
+        Context.DefaultAndroidMusic,
+        Context.DefaultTV,
+        Context.DefaultWeb
+    )
+
+/**
+ * Asks YouTube as one given client only. Used to look for another audio link, straight from
+ * YouTube, when the usual way of getting one fails.
+ */
+suspend fun Innertube.player(
+    body: PlayerBody,
+    context: Context
+): Result<PlayerResponse?>? = runCatchingCancellable {
+    tryContexts(body = body, checkIsValid = true, context)
+}

@@ -67,7 +67,7 @@ import app.vitune.android.query
 import app.vitune.android.internal
 import app.vitune.android.radio.findRadioSong
 import app.vitune.android.radio.parseRadioTitle
-import app.vitune.android.service.PrecacheService
+import app.vitune.android.utils.DeviceDownloads
 import app.vitune.android.utils.thumbnail
 import app.vitune.android.utils.toast
 import kotlinx.coroutines.flow.flowOf
@@ -617,10 +617,9 @@ private fun RadioSongCard(raw: String) {
         }
         RoundIcon(R.drawable.download, stringResource(R.string.radio_song_download), palette.background2, palette.text, 44.dp) {
             withMatch { media ->
-                runCatching {
-                    PrecacheService.scheduleCache(context.applicationContext, media)
-                    context.toast(context.getString(R.string.pre_cache_requested))
-                }.onFailure { context.toast(context.getString(R.string.error_pre_cache)) }
+                // Same as "Baixar para o celular": a real file in the Music folder.
+                runCatching { DeviceDownloads.download(context, media) }
+                    .onFailure { context.toast(context.getString(R.string.device_download_failed)) }
             }
         }
     }

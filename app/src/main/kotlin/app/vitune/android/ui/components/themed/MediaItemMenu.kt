@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -60,19 +61,18 @@ import app.vitune.android.models.Playlist
 import app.vitune.android.models.Song
 import app.vitune.android.models.SongPlaylistMap
 import app.vitune.android.query
-import app.vitune.android.service.PrecacheService
 import app.vitune.android.service.isLocal
 import app.vitune.android.transaction
 import app.vitune.android.ui.items.SongItem
 import app.vitune.android.ui.screens.albumRoute
 import app.vitune.android.ui.screens.artistRoute
 import app.vitune.android.ui.screens.home.HideSongDialog
+import app.vitune.android.utils.DeviceDownloads
 import app.vitune.android.utils.addNext
 import app.vitune.android.utils.asMediaItem
 import app.vitune.android.utils.enqueue
 import app.vitune.android.utils.forcePlay
 import app.vitune.android.utils.formatAsDuration
-import app.vitune.android.utils.isCached
 import app.vitune.android.utils.launchYouTubeMusic
 import app.vitune.android.utils.medium
 import app.vitune.android.utils.semiBold
@@ -461,6 +461,47 @@ fun MediaItemMenu(
                     .padding(vertical = 8.dp)
             )
 
+            // First option: save the song as a real file in the phone's Music folder.
+            if (!isLocal) {
+                val savedOnPhone by DeviceDownloads.saved.collectAsState()
+                val runningOnPhone by DeviceDownloads.pending.collectAsState()
+                val highlight = Modifier
+                    .padding(horizontal = 8.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colorPalette.accent.copy(alpha = 0.16f))
+
+                when (mediaItem.mediaId) {
+                    in savedOnPhone -> MenuEntry(
+                        icon = R.drawable.trash,
+                        text = stringResource(R.string.device_download_remove),
+                        onClick = {
+                            onDismiss()
+                            DeviceDownloads.remove(context.applicationContext, mediaItem.mediaId)
+                        }
+                    )
+
+                    in runningOnPhone -> MenuEntry(
+                        icon = R.drawable.download,
+                        text = stringResource(R.string.device_download_running),
+                        modifier = highlight,
+                        onClick = {
+                            onDismiss()
+                            DeviceDownloads.download(context, mediaItem)
+                        }
+                    )
+
+                    else -> MenuEntry(
+                        icon = R.drawable.download,
+                        text = stringResource(R.string.device_download),
+                        modifier = highlight,
+                        onClick = {
+                            onDismiss()
+                            DeviceDownloads.download(context, mediaItem)
+                        }
+                    )
+                }
+            }
+
             onPlayNext?.let {
                 MenuEntry(
                     icon = R.drawable.play_skip_forward,
@@ -742,24 +783,6 @@ fun MediaItemMenu(
                     binder?.player?.pause()
                     if (!launchYouTubeMusic(context, "watch?v=${mediaItem.mediaId}")) {
                         context.toast(errorMsg)
-                    }
-                }
-            )
-
-            if (!isLocal && !isCached(mediaItem.mediaId)) MenuEntry(
-                icon = R.drawable.download,
-                text = stringResource(R.string.pre_cache),
-                onClick = {
-                    onDismiss()
-                    runCatching {
-                        PrecacheService.scheduleCache(
-                            context = context.applicationContext,
-                            mediaItem = mediaItem
-                        )
-                        context.toast(context.getString(R.string.pre_cache_requested))
-                    }.onFailure {
-                        it.printStackTrace()
-                        context.toast(context.getString(R.string.error_pre_cache))
                     }
                 }
             )

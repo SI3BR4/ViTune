@@ -1419,16 +1419,26 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
                     }?.getOrNull()
                     val youtubeFormat = body?.streamingData?.highestQualityFormat
 
+                    // 1st source: yt-dlp.
                     val info = runCatching {
                         Dependencies.runDownload(mediaId)
                     }.mapCatching {
                         YouTubeDLResponse.fromString(it)
                     }.also { it.exceptionOrNull()?.printStackTrace() }.getOrNull()
-                    if (info?.id != mediaId) throw VideoIdMismatchException()
-                    val format = info.formats?.firstOrNull { it.formatId == info.formatId }
+                        ?.takeIf { it.id == mediaId && it.url != null }
+                    val format = info?.formats?.firstOrNull { it.formatId == info.formatId }
 
-                    val uri =
-                        runCatching { info.url?.toUri() }.getOrNull() ?: throw UnplayableException()
+                    // When yt-dlp fails, other sources straight from YouTube are tried in the
+                    // background (never third-party servers); the listener notices nothing.
+                    val direct = if (info == null) runBlocking(Dispatchers.IO) {
+                        runCatching { findDirectAudio(mediaId, body) }.getOrNull()
+                    } else null
+                    if (info == null && direct == null) throw VideoIdMismatchException()
+
+                    val uri = runCatching { (info?.url ?: direct?.url)?.toUri() }.getOrNull()
+                        ?: throw UnplayableException()
+                    val contentLength = info?.fileSize ?: direct?.contentLength
+                    val playerResponse = body ?: direct?.response
 
                     val mediaItem = runCatching {
                         runBlocking(Dispatchers.IO) { findMediaItem(mediaId) }
@@ -1436,7 +1446,7 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
 
                     val extras = mediaItem?.mediaMetadata?.extras?.songBundle
                     if (extras?.durationText == null) {
-                        body
+                        playerResponse
                             ?.streamingData
                             ?.highestQualityFormat
                             ?.approxDurationMs
@@ -1455,11 +1465,11 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
                             Database.insert(
                                 Format(
                                     songId = mediaId,
-                                    itag = info.formatId?.toIntOrNull(),
-                                    mimeType = youtubeFormat?.mimeType,
-                                    bitrate = format?.abr?.let { it * 1000 }?.toLong(),
-                                    loudnessDb = body?.playerConfig?.audioConfig?.normalizedLoudnessDb,
-                                    contentLength = info.fileSize,
+                                    itag = info?.formatId?.toIntOrNull() ?: direct?.itag,
+                                    mimeType = direct?.mimeType ?: youtubeFormat?.mimeType,
+                                    bitrate = format?.abr?.let { it * 1000 }?.toLong() ?: direct?.bitrate,
+                                    loudnessDb = playerResponse?.playerConfig?.audioConfig?.normalizedLoudnessDb,
+                                    contentLength = contentLength,
                                     lastModified = youtubeFormat?.lastModified
                                 )
                             )
@@ -1468,13 +1478,13 @@ class PlayerService : InvincibleService(), Player.Listener, PlaybackStatsListene
 
                     uriCache.push(
                         key = mediaId,
-                        meta = info.fileSize,
+                        meta = contentLength,
                         uri = uri
                     )
 
                     dataSpec
                         .withUri(uri)
-                        .ranged(info.fileSize)
+                        .ranged(contentLength)
                 }
             }
         }.handleUnknownErrors {

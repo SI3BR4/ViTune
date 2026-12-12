@@ -1,11 +1,14 @@
 package app.vitune.android.utils
 
 import androidx.annotation.OptIn
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -13,8 +16,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastAll
 import androidx.media3.common.MediaItem
@@ -30,51 +41,64 @@ import app.vitune.android.R
 import app.vitune.android.models.Format
 import app.vitune.android.service.LOCAL_KEY_PREFIX
 import app.vitune.android.service.PlayerService
-import app.vitune.android.service.PrecacheService
-import app.vitune.android.service.downloadState
-import app.vitune.android.ui.components.themed.CircularProgressIndicator
-import app.vitune.android.ui.components.themed.HeaderIconButton
 import app.vitune.core.ui.LocalAppearance
-import kotlinx.collections.immutable.ImmutableList
-import kotlinx.coroutines.flow.distinctUntilChanged
+import app.vitune.core.ui.utils.roundedShape
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.flow.distinctUntilChanged
 
+/**
+ * "Baixar tudo": saves every song of the list as a file in the phone's Music folder.
+ * Shows a spinner while any of them is still running and "No celular" once all are saved.
+ */
 @Composable
 fun PlaylistDownloadIcon(
     songs: ImmutableList<MediaItem>,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val (colorPalette) = LocalAppearance.current
+    val (colorPalette, typography) = LocalAppearance.current
 
-    val isDownloading by downloadState.collectAsState()
+    val saved by DeviceDownloads.saved.collectAsState()
+    val running by DeviceDownloads.pending.collectAsState()
 
-    AnimatedContent(
-        targetState = isDownloading,
-        label = "",
-        transitionSpec = { fadeIn() togetherWith fadeOut() }
-    ) { currentIsDownloading ->
+    val ids = songs.filterNot { it.mediaId.startsWith(LOCAL_KEY_PREFIX) }.map { it.mediaId }
+    if (ids.isEmpty()) return
+
+    val allSaved = ids.fastAll { it in saved }
+    val anyRunning = !allSaved && ids.any { it in running }
+    val label = stringResource(if (allSaved) R.string.device_download_all_done else R.string.device_download_all)
+    val color = if (allSaved) colorPalette.textSecondary else colorPalette.onAccent
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .clip(16.dp.roundedShape)
+            .background(if (allSaved) colorPalette.background2 else colorPalette.accent)
+            .clickable(enabled = !allSaved, role = Role.Button) {
+                DeviceDownloads.download(context, songs)
+            }
+            .semantics(mergeDescendants = true) { contentDescription = label }
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
         when {
-            currentIsDownloading -> CircularProgressIndicator(modifier = Modifier.size(18.dp))
+            anyRunning -> androidx.compose.material3.CircularProgressIndicator(
+                color = color,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(14.dp)
+            )
 
-            !songs.map { it.mediaId }.fastAll {
-                isCached(
-                    mediaId = it,
-                    key = isDownloading
-                )
-            } -> HeaderIconButton(
-                icon = R.drawable.download,
-                color = colorPalette.text,
-                onClick = {
-                    songs.forEach {
-                        PrecacheService.scheduleCache(context.applicationContext, it)
-                    }
-                },
-                modifier = modifier
+            else -> Image(
+                painter = painterResource(if (allSaved) R.drawable.navigation_check else R.drawable.download),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(color),
+                modifier = Modifier.size(14.dp)
             )
         }
+        BasicText(text = label, maxLines = 1, style = typography.xxs.medium.copy(color = color))
     }
 }
 

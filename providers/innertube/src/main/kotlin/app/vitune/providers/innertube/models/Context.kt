@@ -161,6 +161,36 @@ data class Context(
             )
         )
 
+        // Clients that YouTube serves whole audio links to without extra tokens (as yt-dlp
+        // uses them); only asked as backups when yt-dlp itself fails.
+        val DefaultVisionOS = Context(
+            client = Client(
+                clientId = 101,
+                clientName = "VISIONOS",
+                clientVersion = "1.02",
+                deviceMake = "Apple",
+                deviceModel = "RealityDevice17,1",
+                osName = "visionOS",
+                osVersion = "26.5.23O471",
+                userAgent = UserAgents.VISIONOS,
+                music = false
+            )
+        )
+
+        val DefaultIOSProducer = Context(
+            client = Client(
+                clientId = 92,
+                clientName = "IOS_PRODUCER",
+                clientVersion = "0.147.945",
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82",
+                userAgent = UserAgents.IOS_PRODUCER,
+                music = false
+            )
+        )
+
         val DefaultTV = Context(
             client = Client(
                 clientId = 7,
@@ -193,4 +223,8 @@ object UserAgents {
         "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 11) gzip"
     const val IOS = "com.google.ios.youtube/20.03.02 (iPhone16,2; U; CPU iOS 18_2_1 like Mac OS X;)"
     const val TV = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+    const val VISIONOS =
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
+    const val IOS_PRODUCER =
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
 }

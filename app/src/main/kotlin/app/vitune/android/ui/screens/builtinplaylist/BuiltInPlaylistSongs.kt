@@ -155,10 +155,6 @@ fun BuiltInPlaylistSongs(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    if (builtInPlaylist != BuiltInPlaylist.Offline) PlaylistDownloadIcon(
-                        songs = songs.map(Song::asMediaItem).toImmutableList()
-                    )
-
                     if (builtInPlaylist.sortable) HeaderSongSortBy(
                         sortBy = sortBy,
                         setSortBy = { sortBy = it },
@@ -187,6 +183,18 @@ fun BuiltInPlaylistSongs(
                         )
                     }
                 }
+            }
+
+            // "Baixar tudo", on its own line so the sort buttons keep their room.
+            // Not in Offline (already in the app) nor History (it grows without end).
+            if (builtInPlaylist != BuiltInPlaylist.Offline && builtInPlaylist != BuiltInPlaylist.History) item(
+                key = "download-all",
+                contentType = 1
+            ) {
+                PlaylistDownloadIcon(
+                    songs = songs.map(Song::asMediaItem).toImmutableList(),
+                    modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
+                )
             }
 
             itemsIndexed(

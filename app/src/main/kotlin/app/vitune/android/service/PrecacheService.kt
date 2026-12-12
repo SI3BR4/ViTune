@@ -26,6 +26,7 @@ import app.vitune.android.Database
 import app.vitune.android.R
 import app.vitune.android.transaction
 import app.vitune.android.utils.ActionReceiver
+import app.vitune.android.utils.DeviceDownloads
 import app.vitune.android.utils.download
 import app.vitune.android.utils.intent
 import app.vitune.android.utils.toast
@@ -188,8 +189,15 @@ class PrecacheService : DownloadService(
                         finalException: Exception?
                     ) {
                         downloadQueue.trySend(downloadManager)
-                        if (download.state == Download.STATE_FAILED) {
-                            Handler(Looper.getMainLooper()).post { toast(getString(R.string.error_pre_cache)) }
+                        when (download.state) {
+                            // Songs asked for with "Baixar para o celular" are copied to the Music folder now.
+                            Download.STATE_COMPLETED ->
+                                DeviceDownloads.onCached(this@PrecacheService, cache, download.request.id)
+
+                            Download.STATE_FAILED -> {
+                                DeviceDownloads.onFailed(this@PrecacheService, download.request.id)
+                                Handler(Looper.getMainLooper()).post { toast(getString(R.string.error_pre_cache)) }
+                            }
                         }
                     }
 

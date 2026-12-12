@@ -15,56 +15,38 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.offline.DefaultDownloadIndex
-import androidx.media3.exoplayer.offline.Download
 import app.vitune.android.Database
-import app.vitune.android.LocalPlayerServiceBinder
 import app.vitune.android.R
-import app.vitune.android.service.PlayerService
-import app.vitune.android.service.isLocal
+import app.vitune.android.utils.DeviceDownloads
 import app.vitune.core.data.enums.SongSortBy
 import app.vitune.core.data.enums.SortOrder
 import app.vitune.core.ui.utils.enumSaver
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.*
 
-/** The existing manager's persistent index, not the playback cache or MediaStore. */
-@androidx.annotation.OptIn(UnstableApi::class)
+/**
+ * Songs saved as real files in the phone's Music folder ("Baixar para o celular").
+ * Songs only kept in the player's cache live in the Offline tab instead.
+ */
 @Composable
 internal fun HomeDownloads(onSearchClick: () -> Unit) {
     val (palette) = LocalAppearance.current
     val context = LocalContext.current.applicationContext
-    val binder = LocalPlayerServiceBinder.current
     var sortBy by rememberSaveable(stateSaver = enumSaver()) { mutableStateOf(SongSortBy.DateAdded) }
     var sortOrder by rememberSaveable(stateSaver = enumSaver()) { mutableStateOf(SortOrder.Descending) }
-    val provider = remember(context, binder, sortBy, sortOrder) {
+    val running by DeviceDownloads.pending.collectAsState()
+
+    // A file deleted in the file manager disappears from the list.
+    LaunchedEffect(Unit) { DeviceDownloads.prune(context) }
+
+    val provider = remember(sortBy, sortOrder) {
         {
-            val completedIds = flow {
-                val databaseProvider = PlayerService.createDatabaseProvider(context)
-                try {
-                    val index = DefaultDownloadIndex(databaseProvider)
-                    while (currentCoroutineContext().isActive) {
-                        val ids = mutableSetOf<String>()
-                        index.getDownloads(Download.STATE_COMPLETED).use { cursor ->
-                            while (cursor.moveToNext()) ids += cursor.download.request.id
-                        }
-                        emit(ids)
-                        delay(2000)
-                    }
-                } finally {
-                    databaseProvider.close()
-                }
-            }.flowOn(Dispatchers.IO)
             combine(
-                Database.songsWithContentLength(sortBy, sortOrder),
-                completedIds
-            ) { songs, ids ->
-                songs.filter { it.song.id in ids && !it.song.isLocal && binder?.isCached(it) == true }
-                    .map { it.song }
+                Database.songs(sortBy, sortOrder),
+                DeviceDownloads.saved,
+                DeviceDownloads.pending
+            ) { songs, saved, pending ->
+                songs.filter { it.id in saved || it.id in pending }
             }.flowOn(Dispatchers.IO)
         }
     }
@@ -76,16 +58,28 @@ internal fun HomeDownloads(onSearchClick: () -> Unit) {
         sortOrder = sortOrder,
         setSortOrder = { sortOrder = it },
         title = stringResource(R.string.navigation_downloads),
-        persistKey = "home/downloads",
+        persistKey = "home/device-downloads",
         showHeaderTitle = false,
-        headerDescription = stringResource(R.string.navigation_downloaded_by_app),
-        headerDetail = stringResource(R.string.navigation_available_offline),
+        headerDescription = stringResource(R.string.device_downloads_header),
+        headerDetail = stringResource(R.string.device_downloads_header_detail),
         showDuration = false,
-        songTrailingContent = {
-            Box(Modifier.size(24.dp).background(palette.accent, CircleShape), contentAlignment = Alignment.Center) {
-                Image(painterResource(R.drawable.navigation_check),
-                    stringResource(R.string.navigation_available_offline),
-                    colorFilter = ColorFilter.tint(palette.onAccent), modifier = Modifier.size(16.dp))
+        songTrailingContent = { song ->
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                if (song.id in running) androidx.compose.material3.CircularProgressIndicator(
+                    color = palette.accent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                ) else Box(
+                    Modifier.size(24.dp).background(palette.accent, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painterResource(R.drawable.navigation_check),
+                        stringResource(R.string.device_downloads_on_phone),
+                        colorFilter = ColorFilter.tint(palette.onAccent),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     )
