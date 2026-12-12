@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -465,11 +464,6 @@ fun MediaItemMenu(
             if (!isLocal) {
                 val savedOnPhone by DeviceDownloads.saved.collectAsState()
                 val runningOnPhone by DeviceDownloads.pending.collectAsState()
-                val highlight = Modifier
-                    .padding(horizontal = 8.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colorPalette.accent.copy(alpha = 0.16f))
-
                 when (mediaItem.mediaId) {
                     in savedOnPhone -> MenuEntry(
                         icon = R.drawable.trash,
@@ -483,7 +477,6 @@ fun MediaItemMenu(
                     in runningOnPhone -> MenuEntry(
                         icon = R.drawable.download,
                         text = stringResource(R.string.device_download_running),
-                        modifier = highlight,
                         onClick = {
                             onDismiss()
                             DeviceDownloads.download(context, mediaItem)
@@ -493,7 +486,6 @@ fun MediaItemMenu(
                     else -> MenuEntry(
                         icon = R.drawable.download,
                         text = stringResource(R.string.device_download),
-                        modifier = highlight,
                         onClick = {
                             onDismiss()
                             DeviceDownloads.download(context, mediaItem)
